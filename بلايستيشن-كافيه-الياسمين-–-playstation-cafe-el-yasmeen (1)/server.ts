@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -45,7 +46,20 @@ interface AuthenticatedRequest extends Request {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = Number(process.env.PORT) || 3000;
+
+function resolvePort(): number {
+  const portArgIdx = process.argv.indexOf('--port');
+  if (portArgIdx !== -1 && process.argv[portArgIdx + 1]) {
+    const parsed = Number(process.argv[portArgIdx + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return Number(process.env.PORT) || 3000;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort();
 const DATA_DIR = path.resolve(__dirname, '.data');
 const AUTH_STORE_PATH = path.join(DATA_DIR, 'auth-users.json');
 
@@ -618,11 +632,38 @@ async function startServer(): Promise<void> {
     res.status(404).json({ error: 'Not found' });
   });
 
+  // Ensure JSON/body-parser or unexpected errors on /api return JSON instead of HTML
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    console.error('API Error:', err);
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    res.status(status).json({
+      error: status === 400 ? 'بيانات الطلب غير صالحة' : 'حدث خطأ في الخادم، يرجى المحاولة مرة أخرى',
+    });
+  });
+
+  const httpServer = http.createServer(app);
+
   // Frontend middleware / static serving
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null,
+        ws: { server: httpServer },
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -634,7 +675,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
 }

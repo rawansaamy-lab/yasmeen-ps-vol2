@@ -11,9 +11,31 @@ export interface AuthSessionResponse {
 }
 
 async function parseJson<T>(res: Response): Promise<T> {
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isHtmlRedirect =
+    contentType.includes('text/html') ||
+    res.url.includes('__cookie_check') ||
+    res.url.includes('accounts.google.com');
+
+  if (isHtmlRedirect) {
+    throw new Error('انتهت جلسة المتصفح مع الخادم. يرجى تحديث الصفحة ثم إعادة المحاولة.');
+  }
+
+  let data: Record<string, unknown> = {};
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    if (!res.ok) {
+      throw new Error(`تعذر إتمام الطلب (${res.status})`);
+    }
+    throw new Error('استجابة غير صالحة من الخادم، يرجى تحديث الصفحة.');
+  }
+
   if (!res.ok) {
-    const msg = typeof data.error === 'string' ? data.error : 'تعذر إتمام الطلب';
+    const msg =
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : `تعذر إتمام الطلب (${res.status})`;
     throw new Error(msg);
   }
   return data as T;
@@ -27,7 +49,10 @@ function authHeaders(token: string): HeadersInit {
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
-  const res = await fetch('/api/auth/status');
+  const res = await fetch('/api/auth/status', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
   return parseJson<AuthStatusResponse>(res);
 }
 
@@ -38,6 +63,7 @@ export async function bootstrapManagerAccount(params: {
 }): Promise<AuthSessionResponse> {
   const res = await fetch('/api/auth/bootstrap', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
@@ -50,6 +76,7 @@ export async function loginWithUsernamePassword(params: {
 }): Promise<AuthSessionResponse> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
@@ -59,6 +86,7 @@ export async function loginWithUsernamePassword(params: {
 export async function logoutSession(token: string): Promise<void> {
   await fetch('/api/auth/logout', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(token),
   }).catch(() => {});
 }
@@ -69,6 +97,7 @@ export async function changeOwnPassword(
 ): Promise<void> {
   const res = await fetch('/api/auth/change-password', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(token),
     body: JSON.stringify(params),
   });
@@ -77,6 +106,7 @@ export async function changeOwnPassword(
 
 export async function listUserAccounts(token: string): Promise<AuthAccount[]> {
   const res = await fetch('/api/users', {
+    credentials: 'same-origin',
     headers: authHeaders(token),
   });
   const data = await parseJson<{ users: AuthAccount[] }>(res);
@@ -89,6 +119,7 @@ export async function createUserAccount(
 ): Promise<AuthAccount> {
   const res = await fetch('/api/users', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(token),
     body: JSON.stringify(params),
   });
@@ -103,6 +134,7 @@ export async function updateUserAccount(
 ): Promise<AuthAccount> {
   const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
     method: 'PATCH',
+    credentials: 'same-origin',
     headers: authHeaders(token),
     body: JSON.stringify(params),
   });
@@ -113,6 +145,7 @@ export async function updateUserAccount(
 export async function deleteUserAccount(token: string, id: string): Promise<void> {
   const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    credentials: 'same-origin',
     headers: authHeaders(token),
   });
   await parseJson<{ ok: boolean }>(res);
