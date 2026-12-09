@@ -204,4 +204,14 @@ export interface ActivityLog {
   createdAt?: unknown;
 }
 
+export interface AuthAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  isEnvManaged?: boolean;
+}
+
 export type AppTab = 'dashboard' | 'invoices' | 'shifts' | 'reports' | 'settings';
+

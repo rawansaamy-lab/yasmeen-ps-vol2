@@ -56,6 +56,7 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
   const [expAmount, setExpAmount] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reportShift, setReportShift] = useState<Shift | null>(null);
 
   const openStations = useMemo(
@@ -93,9 +94,13 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
   const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staffInput.trim()) return;
+    setErrorMsg(null);
     setBusy(true);
     try {
       await onOpenShift(staffInput.trim());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر بدء الشيفت';
+      setErrorMsg(msg.startsWith('{') ? 'تعذر بدء الشيفت، يرجى المحاولة مرة أخرى.' : msg);
     } finally {
       setBusy(false);
     }
@@ -105,11 +110,15 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
     e.preventDefault();
     const amt = parseFloat(expAmount);
     if (!expTitle.trim() || Number.isNaN(amt) || amt <= 0) return;
+    setErrorMsg(null);
     setBusy(true);
     try {
       await onAddExpense(expTitle.trim(), expCategory, amt);
       setExpTitle('');
       setExpAmount('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تسجيل المصروف';
+      setErrorMsg(msg.startsWith('{') ? 'تعذر تسجيل المصروف، يرجى المحاولة مرة أخرى.' : msg);
     } finally {
       setBusy(false);
     }
@@ -117,6 +126,7 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
 
   const handleCloseShift = async () => {
     if (!activeShift || openStations.length > 0) return;
+    setErrorMsg(null);
     setBusy(true);
     try {
       const closed = await onCloseShift(
@@ -128,6 +138,9 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
       );
       setCloseNotes('');
       setReportShift(closed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر إغلاق الشيفت';
+      setErrorMsg(msg.startsWith('{') ? 'تعذر إغلاق الشيفت، يرجى المحاولة مرة أخرى.' : msg);
     } finally {
       setBusy(false);
     }
@@ -135,6 +148,11 @@ export const ShiftsView: React.FC<ShiftsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {errorMsg && (
+        <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-xs font-bold text-rose-300">
+          {errorMsg}
+        </div>
+      )}
       {/* Active Shift or Open Shift Form */}
       {!activeShift ? (
         <form

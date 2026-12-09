@@ -285,7 +285,7 @@ service cloud.firestore {
     // Settings
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
-      allow list: if resource.data.cafeName is string;
+      allow list: if request.query.limit != null && request.query.limit <= 50;
       allow create: if isValidId(settingId) && isValidSettings(incoming()) &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isValidSettings(incoming()) &&
@@ -296,7 +296,7 @@ service cloud.firestore {
     // Shift employees list
     match /employees/{employeeId} {
       allow get: if isValidId(employeeId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 100;
       allow create: if isValidId(employeeId) && isValidEmployee(incoming()) &&
         incoming().id == employeeId &&
         incoming().createdAt == request.time &&
@@ -311,7 +311,7 @@ service cloud.firestore {
     // PlayStation stations
     match /stations/{stationId} {
       allow get: if isValidId(stationId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 100;
       allow create: if isValidId(stationId) && isValidStation(incoming()) &&
         incoming().id == stationId && incoming().updatedAt == request.time;
       allow update: if isValidId(stationId) && isValidStation(incoming()) &&
@@ -323,7 +323,7 @@ service cloud.firestore {
     // Invoices
     match /invoices/{invoiceId} {
       allow get: if isValidId(invoiceId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
       allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) &&
         incoming().id == invoiceId &&
         incoming().createdAt == request.time &&
@@ -352,7 +352,7 @@ service cloud.firestore {
     // Shifts
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
       allow create: if isValidId(shiftId) && isValidShift(incoming()) &&
         incoming().id == shiftId &&
         incoming().createdAt == request.time &&
@@ -369,7 +369,7 @@ service cloud.firestore {
     // Expenses
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
       allow create: if isValidId(expenseId) && isValidExpense(incoming()) &&
         incoming().id == expenseId &&
         incoming().createdAt == request.time &&
@@ -381,7 +381,7 @@ service cloud.firestore {
     // Catalog Items
     match /catalog_items/{itemId} {
       allow get: if isValidId(itemId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 200;
       allow create: if isValidId(itemId) && isValidCatalogItem(incoming()) &&
         incoming().id == itemId && incoming().createdAt == request.time;
       allow update: if isValidId(itemId) && isValidCatalogItem(incoming()) &&
@@ -392,7 +392,7 @@ service cloud.firestore {
     // Activity Logs (append-only)
     match /activity_logs/{logId} {
       allow get: if isValidId(logId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
       allow create: if isValidId(logId) && isValidActivityLog(incoming()) &&
         incoming().id == logId &&
         incoming().createdAt == request.time;
@@ -403,7 +403,7 @@ service cloud.firestore {
     // Discount Records
     match /discounts/{discountId} {
       allow get: if isValidId(discountId);
-      allow list: if resource.data.id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
       allow create: if isValidId(discountId) && isValidDiscountRecord(incoming()) &&
         incoming().id == discountId &&
         incoming().createdAt == request.time &&

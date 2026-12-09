@@ -4,10 +4,11 @@ import {
   BarChart3,
   Clock3,
   Gamepad2,
+  KeyRound,
+  LogOut,
   ReceiptText,
   Settings as SettingsIcon,
-  Shield,
-  User,
+  X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from './lib/firebase';
 import {
@@ -35,10 +36,12 @@ import {
   updateSessionDiscount,
   updateSessionMatchCount,
 } from './lib/cafeService';
+import { changeOwnPassword, fetchAuthStatus, logoutSession } from './lib/authApi';
 import { getBusinessDateKey, calculatePlayCost } from './lib/billing';
 import type {
   ActivityLog,
   AppTab,
+  AuthAccount,
   BillingType,
   CafeSettings,
   CatalogItem,
@@ -49,8 +52,8 @@ import type {
   PlayMode,
   Shift,
   Station,
-  UserRole,
 } from './types/cafe';
+import { LoginScreen } from './components/LoginScreen';
 import { DashboardView } from './components/DashboardView';
 import { InvoicesView } from './components/InvoicesView';
 import { ShiftsView } from './components/ShiftsView';
@@ -61,37 +64,6 @@ import { InvoiceReceiptModal } from './components/InvoiceReceiptModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-const OPERATOR_STORAGE_KEY = 'elyasmeen_operator_v1';
-
-interface LocalOperator {
-  uid: string;
-  role: UserRole;
-  displayName: string;
-}
-
-function loadLocalOperator(): LocalOperator {
-  try {
-    const raw = window.localStorage.getItem(OPERATOR_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<LocalOperator>;
-      const role: UserRole = parsed.role === 'staff' ? 'staff' : 'manager';
-      const displayName = (parsed.displayName || '').trim() || (role === 'manager' ? 'المدير' : 'الموظف');
-      return {
-        uid: role === 'manager' ? 'local_manager' : 'local_staff',
-        role,
-        displayName,
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return {
-    uid: 'local_manager',
-    role: 'manager',
-    displayName: 'المدير',
-  };
-}
-
 const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: typeof Gamepad2 }> = [
   { id: 'dashboard', label: 'لوحة التحكم والأجهزة', shortLabel: 'الأجهزة', icon: Gamepad2 },
   { id: 'invoices', label: 'الفواتير وسجل العمليات', shortLabel: 'الفواتير', icon: ReceiptText },
@@ -101,8 +73,19 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: ty
 ];
 
 export default function App() {
-  const [operator, setOperator] = useState<LocalOperator>(() => loadLocalOperator());
+  const [authChecking, setAuthChecking] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<AuthAccount | null>(null);
   const [dbReady, setDbReady] = useState(false);
+
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [cpCurrent, setCpCurrent] = useState('');
+  const [cpNew, setCpNew] = useState('');
+  const [cpConfirm, setCpConfirm] = useState('');
+  const [cpError, setCpError] = useState<string | null>(null);
+  const [cpSuccess, setCpSuccess] = useState<string | null>(null);
+  const [cpBusy, setCpBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [settings, setSettings] = useState<CafeSettings>({
@@ -128,28 +111,62 @@ export default function App() {
   const [correctingInvoice, setCorrectingInvoice] = useState<Invoice | null>(null);
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
 
-  const saveOperator = (next: LocalOperator) => {
-    setOperator(next);
-    try {
-      window.localStorage.setItem(OPERATOR_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
-    }
-  };
-
-  const toggleOperatorRole = () => {
-    const nextRole: UserRole = operator.role === 'manager' ? 'staff' : 'manager';
-    saveOperator({
-      uid: nextRole === 'manager' ? 'local_manager' : 'local_staff',
-      role: nextRole,
-      displayName: nextRole === 'manager' ? 'المدير' : 'الموظف',
-    });
-  };
-
-  // 1. Initialize cafe defaults once on startup
+  // 0. Check server auth status on startup
   useEffect(() => {
     let active = true;
-    initializeCafeDefaultsIfEmpty('local_manager', 'المدير')
+    fetchAuthStatus()
+      .then((res) => {
+        if (active) setNeedsSetup(res.needsSetup);
+      })
+      .catch(() => {
+        if (active) setNeedsSetup(false);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAuthenticated = (token: string, user: AuthAccount) => {
+    setAuthToken(token);
+    setAuthUser(user);
+    setNeedsSetup(false);
+    setActiveTab('dashboard');
+  };
+
+  const handleLogout = async () => {
+    if (authToken) {
+      await logoutSession(authToken);
+    }
+    setAuthToken(null);
+    setAuthUser(null);
+    setDbReady(false);
+    setStations([]);
+    setInvoices([]);
+    setShifts([]);
+    setExpenses([]);
+    setEmployees([]);
+    setCatalogItems([]);
+    setDiscounts([]);
+    setActivityLogs([]);
+    setTransferStation(null);
+    setDiscountStation(null);
+    setCheckoutStation(null);
+    setCorrectingInvoice(null);
+    setViewingInvoice(null);
+    setShowChangePassword(false);
+    fetchAuthStatus()
+      .then((res) => setNeedsSetup(res.needsSetup))
+      .catch(() => {});
+  };
+
+  // 1. Initialize cafe defaults once authenticated
+  useEffect(() => {
+    if (!authUser || !authToken) return;
+    let active = true;
+    initializeCafeDefaultsIfEmpty(authUser.id, authUser.displayName)
       .catch((err) => {
         console.error('Failed to initialize cafe defaults:', err);
       })
@@ -159,11 +176,11 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authUser, authToken]);
 
-  // 2. Live Firestore listeners (no Google login required)
+  // 2. Live Firestore listeners (only when authenticated)
   useEffect(() => {
-    if (!dbReady) return;
+    if (!dbReady || !authUser) return;
 
     const unsubs: Array<() => void> = [];
 
@@ -262,7 +279,7 @@ export default function App() {
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [dbReady]);
+  }, [dbReady, authUser]);
 
   // 3. Live ticker every 1s when any station is running, or every 30s otherwise
   const hasRunningStation = useMemo(
@@ -298,7 +315,23 @@ export default function App() {
     }
   };
 
-  const operatorName = activeShift?.staffName || operator.displayName;
+  if (authChecking) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#09090b] text-zinc-200 flex flex-col items-center justify-center gap-3"
+      >
+        <div className="w-10 h-10 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+        <p className="text-xs text-zinc-400">جاري التحقق من حالة النظام...</p>
+      </div>
+    );
+  }
+
+  if (!authToken || !authUser) {
+    return <LoginScreen needsSetup={needsSetup} onAuthenticated={handleAuthenticated} />;
+  }
+
+  const operatorName = activeShift?.staffName || authUser.displayName;
   const currentTabTitle = NAV_ITEMS.find((n) => n.id === activeTab)?.label || '';
 
   return (
@@ -343,31 +376,48 @@ export default function App() {
 
         <div className="p-4 border-t border-zinc-800/80 space-y-2.5">
           <div className="text-xs space-y-0.5">
-            <div className="font-bold text-white truncate">{operatorName}</div>
-            <div className="text-zinc-400">
-              {operator.role === 'manager' ? 'الوضع الحالي: مدير' : 'الوضع الحالي: موظف'}
+            <div className="font-bold text-white truncate">{authUser.displayName}</div>
+            <div className="flex items-center justify-between text-zinc-400">
+              <span dir="ltr" className="font-mono-num">
+                @{authUser.username}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  authUser.role === 'manager'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-zinc-800 text-zinc-300'
+                }`}
+              >
+                {authUser.role === 'manager' ? 'مدير' : 'موظف'}
+              </span>
             </div>
           </div>
+
+          {!authUser.isEnvManaged && (
+            <button
+              type="button"
+              onClick={() => {
+                setCpCurrent('');
+                setCpNew('');
+                setCpConfirm('');
+                setCpError(null);
+                setCpSuccess(null);
+                setShowChangePassword(true);
+              }}
+              className="w-full min-h-[38px] flex items-center justify-center gap-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-300 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>تغيير كلمة المرور</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={toggleOperatorRole}
-            className={`w-full min-h-[40px] flex items-center justify-center gap-2 rounded-xl border text-xs font-bold transition-colors ${
-              operator.role === 'manager'
-                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
-                : 'bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-500/25'
-            }`}
+            onClick={handleLogout}
+            className="w-full min-h-[40px] flex items-center justify-center gap-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-bold text-rose-300 transition-colors"
           >
-            {operator.role === 'manager' ? (
-              <>
-                <Shield className="w-3.5 h-3.5" />
-                <span>تبديل إلى وضع الموظف</span>
-              </>
-            ) : (
-              <>
-                <User className="w-3.5 h-3.5" />
-                <span>تبديل إلى وضع المدير</span>
-              </>
-            )}
+            <LogOut className="w-3.5 h-3.5" />
+            <span>تسجيل الخروج</span>
           </button>
         </div>
       </aside>
@@ -394,26 +444,30 @@ export default function App() {
 
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            {!authUser.isEnvManaged && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCpCurrent('');
+                  setCpNew('');
+                  setCpConfirm('');
+                  setCpError(null);
+                  setCpSuccess(null);
+                  setShowChangePassword(true);
+                }}
+                aria-label="تغيير كلمة المرور"
+                className="lg:hidden min-h-[38px] px-2.5 flex items-center justify-center rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={toggleOperatorRole}
-              className={`lg:hidden min-h-[38px] px-3 flex items-center gap-1.5 rounded-xl border text-xs font-bold ${
-                operator.role === 'manager'
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-              }`}
+              onClick={handleLogout}
+              className="lg:hidden min-h-[38px] px-3 flex items-center gap-1.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold"
             >
-              {operator.role === 'manager' ? (
-                <>
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>مدير</span>
-                </>
-              ) : (
-                <>
-                  <User className="w-3.5 h-3.5" />
-                  <span>موظف</span>
-                </>
-              )}
+              <LogOut className="w-3.5 h-3.5" />
+              <span>خروج</span>
             </button>
           </div>
         </header>
@@ -454,7 +508,7 @@ export default function App() {
                     hourlyRate: rate,
                     staffName: operatorName,
                     shiftId: activeShift?.id || '',
-                    actorUid: operator.uid,
+                    actorUid: authUser.id,
                     dayStartHour: settings.dayStartHour,
                   });
                 })
@@ -464,7 +518,7 @@ export default function App() {
                   pauseStationSession(
                     station,
                     operatorName,
-                    operator.uid,
+                    authUser.id,
                     settings.dayStartHour
                   )
                 )
@@ -474,7 +528,7 @@ export default function App() {
                   resumeStationSession(
                     station,
                     operatorName,
-                    operator.uid,
+                    authUser.id,
                     settings.dayStartHour
                   )
                 )
@@ -494,7 +548,7 @@ export default function App() {
                     newMode,
                     newRate,
                     actorName: operatorName,
-                    actorUid: operator.uid,
+                    actorUid: authUser.id,
                     dayStartHour: settings.dayStartHour,
                   });
                 })
@@ -517,7 +571,7 @@ export default function App() {
               invoices={invoices}
               activityLogs={activityLogs}
               currency={settings.currency}
-              userRole={operator.role}
+              userRole={authUser.role}
               onViewInvoice={(inv) => setViewingInvoice(inv)}
               onCorrectDiscount={(inv) => setCorrectingInvoice(inv)}
               onCancelInvoice={(inv, reason) =>
@@ -525,7 +579,7 @@ export default function App() {
                   invoice: inv,
                   reason,
                   actorName: operatorName,
-                  actorUid: operator.uid,
+                  actorUid: authUser.id,
                   dayStartHour: settings.dayStartHour,
                   activeDiscounts: discounts,
                 })
@@ -541,40 +595,52 @@ export default function App() {
               invoices={invoices}
               expenses={expenses}
               employees={employees}
-              defaultOperatorName={operator.displayName}
+              defaultOperatorName={authUser.displayName}
               currency={settings.currency}
               cafeName={settings.cafeName}
-              onOpenShift={async (staffName) => {
-                await openNewShift({
-                  staffName,
-                  actorUid: operator.uid,
-                  dayStartHour: settings.dayStartHour,
-                });
-              }}
-              onAddExpense={async (title, category, amount) => {
-                if (!activeShift) return;
-                await recordExpense({
-                  shift: activeShift,
-                  title,
-                  category,
-                  amount,
-                  staffName: activeShift.staffName,
-                  actorUid: operator.uid,
-                  dayStartHour: settings.dayStartHour,
-                });
-              }}
-              onCloseShift={(shift, totalRevenue, totalExpenses, invoiceCount, notes) =>
-                closeActiveShift({
-                  shift,
-                  totalRevenue,
-                  totalExpenses,
-                  invoiceCount,
-                  notes,
-                  actorName: operatorName,
-                  actorUid: operator.uid,
-                  dayStartHour: settings.dayStartHour,
+              onOpenShift={(staffName) =>
+                runAction(async () => {
+                  await openNewShift({
+                    staffName,
+                    actorUid: authUser.id,
+                    dayStartHour: settings.dayStartHour,
+                  });
                 })
               }
+              onAddExpense={(title, category, amount) =>
+                runAction(async () => {
+                  if (!activeShift) return;
+                  await recordExpense({
+                    shift: activeShift,
+                    title,
+                    category,
+                    amount,
+                    staffName: activeShift.staffName,
+                    actorUid: authUser.id,
+                    dayStartHour: settings.dayStartHour,
+                  });
+                })
+              }
+              onCloseShift={async (shift, totalRevenue, totalExpenses, invoiceCount, notes) => {
+                setBusy(true);
+                try {
+                  return await closeActiveShift({
+                    shift,
+                    totalRevenue,
+                    totalExpenses,
+                    invoiceCount,
+                    notes,
+                    actorName: operatorName,
+                    actorUid: authUser.id,
+                    dayStartHour: settings.dayStartHour,
+                  });
+                } catch (err) {
+                  showError(err);
+                  throw err;
+                } finally {
+                  setBusy(false);
+                }
+              }}
             />
           )}
 
@@ -599,15 +665,17 @@ export default function App() {
               expenses={expenses}
               discounts={discounts}
               activityLogs={activityLogs}
-              userRole={operator.role}
+              userRole={authUser.role}
+              authToken={authToken}
+              currentUser={authUser}
               onSaveSettings={(next) =>
-                updateCafeSettings(next, operator.uid, operatorName)
+                updateCafeSettings(next, authUser.id, operatorName)
               }
               onAddStation={(name) =>
                 addStation(
                   name,
                   stations.length + 1,
-                  operator.uid,
+                  authUser.id,
                   operatorName,
                   settings.dayStartHour
                 )
@@ -616,7 +684,7 @@ export default function App() {
               onDeleteStation={(st) =>
                 removeStation(
                   st,
-                  operator.uid,
+                  authUser.id,
                   operatorName,
                   settings.dayStartHour
                 )
@@ -624,7 +692,7 @@ export default function App() {
               onAddEmployee={(name, roleLabel) => addEmployee(name, roleLabel)}
               onDeleteEmployee={(id) => removeEmployee(id)}
               onRestoreBackup={(payload) =>
-                restoreFromBackup(payload, operator.uid, operatorName)
+                restoreFromBackup(payload, authUser.id, operatorName)
               }
             />
           )}
@@ -664,7 +732,7 @@ export default function App() {
               fromStation: transferStation,
               toStation,
               actorName: operatorName,
-              actorUid: operator.uid,
+              actorUid: authUser.id,
               dayStartHour: settings.dayStartHour,
             });
           }}
@@ -679,15 +747,15 @@ export default function App() {
           originalTotal={calculatePlayCost(discountStation.activeSession, nowMs)}
           initialDiscount={discountStation.activeSession.discount}
           settings={settings}
-          userRole={operator.role}
+          userRole={authUser.role}
           actorName={operatorName}
-          actorUid={operator.uid}
+          actorUid={authUser.id}
           onApply={async (discount) => {
             await updateSessionDiscount({
               station: discountStation,
               discount,
               actorName: operatorName,
-              actorUid: operator.uid,
+              actorUid: authUser.id,
               dayStartHour: settings.dayStartHour,
               currency: settings.currency,
             });
@@ -700,9 +768,9 @@ export default function App() {
         <CheckoutModal
           station={checkoutStation}
           settings={settings}
-          userRole={operator.role}
+          userRole={authUser.role}
           actorName={operatorName}
-          actorUid={operator.uid}
+          actorUid={authUser.id}
           onConfirm={async ({ discount, manualFinalTotal, customerName, checkoutAtMs }) => {
             const invoice = await checkoutStationSession({
               station: checkoutStation,
@@ -713,8 +781,8 @@ export default function App() {
               settings,
               activeShift,
               actorName: operatorName,
-              actorUid: operator.uid,
-              actorRole: operator.role,
+              actorUid: authUser.id,
+              actorRole: authUser.role,
               checkoutAtMs,
             });
             setCheckoutStation(null);
@@ -724,7 +792,7 @@ export default function App() {
         />
       )}
 
-      {correctingInvoice && operator.role === 'manager' && (
+      {correctingInvoice && authUser.role === 'manager' && (
         <DiscountModal
           title={`تصحيح خصم · ${correctingInvoice.invoiceNumber}`}
           subtitle="تعديل خصم فاتورة مدفوعة (للمدير فقط)"
@@ -738,15 +806,15 @@ export default function App() {
                   value: correctingInvoice.discountValue || 0,
                   reason: correctingInvoice.discountReason || '',
                   appliedByName: correctingInvoice.discountAppliedBy || operatorName,
-                  appliedByUid: correctingInvoice.discountAppliedByUid || operator.uid,
+                  appliedByUid: correctingInvoice.discountAppliedByUid || authUser.id,
                   appliedAtMs: correctingInvoice.endedAtMs,
                 }
               : null
           }
           settings={settings}
-          userRole={operator.role}
+          userRole={authUser.role}
           actorName={operatorName}
-          actorUid={operator.uid}
+          actorUid={authUser.id}
           isCorrection
           onApply={async (newDiscount, correctionReason) => {
             await correctInvoiceDiscount({
@@ -755,7 +823,7 @@ export default function App() {
               newDiscount,
               correctionReason,
               managerName: operatorName,
-              managerUid: operator.uid,
+              managerUid: authUser.id,
               dayStartHour: settings.dayStartHour,
               currency: settings.currency,
             });
@@ -771,6 +839,108 @@ export default function App() {
           currency={settings.currency}
           onClose={() => setViewingInvoice(null)}
         />
+      )}
+
+      {showChangePassword && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#11131a] border border-zinc-800 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-extrabold text-white">تغيير كلمة المرور</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePassword(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {cpError && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-300">
+                {cpError}
+              </div>
+            )}
+            {cpSuccess && (
+              <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3 py-2 text-xs font-bold text-emerald-300">
+                {cpSuccess}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCpError(null);
+                setCpSuccess(null);
+                if (cpNew !== cpConfirm) {
+                  setCpError('كلمتا المرور غير متطابقتين');
+                  return;
+                }
+                setCpBusy(true);
+                try {
+                  await changeOwnPassword(authToken, {
+                    currentPassword: cpCurrent,
+                    newPassword: cpNew,
+                  });
+                  setCpSuccess('تم تغيير كلمة المرور بنجاح');
+                  setCpCurrent('');
+                  setCpNew('');
+                  setCpConfirm('');
+                  window.setTimeout(() => setShowChangePassword(false), 1000);
+                } catch (err) {
+                  setCpError(err instanceof Error ? err.message : 'تعذر تغيير كلمة المرور');
+                } finally {
+                  setCpBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">كلمة المرور الحالية</label>
+                <input
+                  type="password"
+                  required
+                  value={cpCurrent}
+                  onChange={(e) => setCpCurrent(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">
+                  كلمة المرور الجديدة (6 أحرف على الأقل)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={cpNew}
+                  onChange={(e) => setCpNew(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">تأكيد كلمة المرور الجديدة</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={cpConfirm}
+                  onChange={(e) => setCpConfirm(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={cpBusy}
+                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold"
+              >
+                {cpBusy ? 'جاري الحفظ...' : 'حفظ كلمة المرور'}
+              </button>
+            </form>
+          </div>
+        </div>
       )}
 
       <OfflineIndicator />

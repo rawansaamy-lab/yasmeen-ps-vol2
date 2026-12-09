@@ -1,16 +1,21 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   Gamepad2,
+  KeyRound,
   Plus,
   Save,
   Shield,
   Trash2,
   Upload,
+  UserCheck,
+  UserPlus,
   Users,
+  UserX,
 } from 'lucide-react';
 import type {
   ActivityLog,
+  AuthAccount,
   CafeSettings,
   CatalogItem,
   DiscountRecord,
@@ -22,6 +27,12 @@ import type {
   UserRole,
 } from '../types/cafe';
 import { buildBackupPayload, type BackupPayload } from '../lib/cafeService';
+import {
+  createUserAccount,
+  deleteUserAccount,
+  listUserAccounts,
+  updateUserAccount,
+} from '../lib/authApi';
 import {
   DEFAULT_DISCOUNT_REASON_THRESHOLD,
   DEFAULT_STAFF_MAX_DISCOUNT_FIXED,
@@ -39,6 +50,8 @@ interface SettingsViewProps {
   discounts: DiscountRecord[];
   activityLogs: ActivityLog[];
   userRole: UserRole;
+  authToken: string;
+  currentUser: AuthAccount;
   onSaveSettings: (next: CafeSettings) => Promise<void>;
   onAddStation: (name: string) => Promise<void>;
   onRenameStation: (station: Station, newName: string) => Promise<void>;
@@ -59,6 +72,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   discounts,
   activityLogs,
   userRole,
+  authToken,
+  currentUser,
   onSaveSettings,
   onAddStation,
   onRenameStation,
@@ -79,25 +94,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({});
   const [newEmpName, setNewEmpName] = useState('');
   const [newEmpRole, setNewEmpRole] = useState('موظف كاشير');
+
+  // Login accounts state
+  const [accounts, setAccounts] = useState<AuthAccount[]>([]);
+  const [accUsername, setAccUsername] = useState('');
+  const [accDisplayName, setAccDisplayName] = useState('');
+  const [accPassword, setAccPassword] = useState('');
+  const [accRole, setAccRole] = useState<UserRole>('staff');
+  const [resetTargetId, setResetTargetId] = useState<string | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isManager = userRole === 'manager';
 
   const showNotice = (msg: string) => {
+    setErrorMessage(null);
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage(null), 4000);
   };
+
+  const showErr = (err: unknown) => {
+    setStatusMessage(null);
+    setErrorMessage(err instanceof Error ? err.message : 'تعذر تنفيذ العملية');
+    setTimeout(() => setErrorMessage(null), 4500);
+  };
+
+  const refreshAccounts = useCallback(async () => {
+    if (!isManager || !authToken) return;
+    try {
+      const list = await listUserAccounts(authToken);
+      setAccounts(list);
+    } catch {
+      // ignore initial fetch error
+    }
+  }, [isManager, authToken]);
+
+  useEffect(() => {
+    refreshAccounts();
+  }, [refreshAccounts]);
 
   if (!isManager) {
     return (
       <div className="rounded-2xl bg-[#11131a] border border-zinc-800 p-8 text-center space-y-2 max-w-lg mx-auto">
         <Shield className="w-8 h-8 text-amber-400 mx-auto" />
-        <h2 className="text-base font-bold text-white">وضع المدير مطلوب</h2>
+        <h2 className="text-base font-bold text-white">صلاحية المدير مطلوبة</h2>
         <p className="text-xs text-zinc-400">
-          تعديل الأسعار وحدود الخصم وإدارة الأجهزة والنسخ الاحتياطي متاح في وضع المدير فقط. يمكنك
-          التبديل إلى وضع المدير من الشريط الجانبي أو الشريط العلوي.
+          تعديل الأسعار وحدود الخصم وإدارة الأجهزة والحسابات والنسخ الاحتياطي متاح لحساب المدير
+          فقط.
         </p>
       </div>
     );
@@ -153,11 +200,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await createUserAccount(authToken, {
+        username: accUsername.trim(),
+        displayName: accDisplayName.trim(),
+        password: accPassword,
+        role: accRole,
+      });
+      setAccUsername('');
+      setAccDisplayName('');
+      setAccPassword('');
+      setAccRole('staff');
+      await refreshAccounts();
+      showNotice('تم إنشاء حساب الدخول بنجاح');
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleAccountRole = async (acc: AuthAccount) => {
+    setBusy(true);
+    try {
+      await updateUserAccount(authToken, acc.id, {
+        role: acc.role === 'manager' ? 'staff' : 'manager',
+      });
+      await refreshAccounts();
+      showNotice(`تم تحديث صلاحية ${acc.displayName}`);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleAccountActive = async (acc: AuthAccount) => {
+    setBusy(true);
+    try {
+      await updateUserAccount(authToken, acc.id, { active: !acc.active });
+      await refreshAccounts();
+      showNotice(acc.active ? `تم تعطيل حساب ${acc.displayName}` : `تم تفعيل حساب ${acc.displayName}`);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (id: string) => {
+    if (!resetPasswordVal || resetPasswordVal.length < 6) {
+      showErr(new Error('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateUserAccount(authToken, id, { newPassword: resetPasswordVal });
+      setResetTargetId(null);
+      setResetPasswordVal('');
+      showNotice('تم تحديث كلمة المرور بنجاح');
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async (acc: AuthAccount) => {
+    setBusy(true);
+    try {
+      await deleteUserAccount(authToken, acc.id);
+      await refreshAccounts();
+      showNotice(`تم حذف الحساب ${acc.username}`);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {statusMessage && (
         <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-3 text-xs font-bold text-emerald-300">
           {statusMessage}
+        </div>
+      )}
+      {errorMessage && (
+        <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-xs font-bold text-rose-300">
+          {errorMessage}
         </div>
       )}
 
@@ -503,6 +637,176 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             ))
           )}
+        </div>
+      </div>
+
+      {/* Login Accounts (Username & Password) */}
+      <div className="rounded-2xl bg-[#11131a] border border-zinc-800/90 p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-emerald-400" />
+          <h2 className="text-base font-extrabold text-white">
+            حسابات الدخول (اسم المستخدم وكلمة المرور)
+          </h2>
+        </div>
+
+        <form onSubmit={handleCreateAccount} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <input
+            type="text"
+            required
+            dir="ltr"
+            value={accUsername}
+            onChange={(e) => setAccUsername(e.target.value)}
+            placeholder="اسم المستخدم (إنجليزي)"
+            className="min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white text-left"
+          />
+          <input
+            type="text"
+            required
+            maxLength={80}
+            value={accDisplayName}
+            onChange={(e) => setAccDisplayName(e.target.value)}
+            placeholder="الاسم الظاهر..."
+            className="min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+          />
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={accPassword}
+            onChange={(e) => setAccPassword(e.target.value)}
+            placeholder="كلمة المرور (6+ أحرف)"
+            className="min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+          />
+          <select
+            value={accRole}
+            onChange={(e) => setAccRole(e.target.value as UserRole)}
+            className="min-h-[42px] rounded-xl bg-zinc-900 border border-zinc-800 px-3 text-xs text-white"
+          >
+            <option value="staff">موظف (صلاحيات محدودة)</option>
+            <option value="manager">مدير (كامل الصلاحيات)</option>
+          </select>
+          <button
+            type="submit"
+            disabled={busy}
+            className="min-h-[42px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>إضافة حساب</span>
+          </button>
+        </form>
+
+        <div className="space-y-2">
+          {accounts.map((acc) => {
+            const isSelf = acc.id === currentUser.id;
+            const isResetting = resetTargetId === acc.id;
+            return (
+              <div
+                key={acc.id}
+                className="rounded-xl bg-zinc-900/70 border border-zinc-800 p-3 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="font-bold text-white">{acc.displayName}</span>
+                    <span dir="ltr" className="text-zinc-400 font-mono-num">
+                      @{acc.username}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                        acc.role === 'manager'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
+                      }`}
+                    >
+                      {acc.role === 'manager' ? 'مدير' : 'موظف'}
+                    </span>
+                    {!acc.active && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                        معطّل
+                      </span>
+                    )}
+                    {isSelf && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-500/15 text-sky-300">
+                        الحساب الحالي
+                      </span>
+                    )}
+                    {acc.isEnvManaged && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30">
+                        إدارة عبر الأسرار
+                      </span>
+                    )}
+                  </div>
+
+                  {!acc.isEnvManaged && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleToggleAccountRole(acc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-bold"
+                      >
+                        {acc.role === 'manager' ? 'تحويل لموظف' : 'ترقية لمدير'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setResetTargetId(isResetting ? null : acc.id);
+                          setResetPasswordVal('');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                        <span>كلمة المرور</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || isSelf}
+                        onClick={() => handleToggleAccountActive(acc)}
+                        title={acc.active ? 'تعطيل الحساب' : 'تفعيل الحساب'}
+                        className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 text-amber-300"
+                      >
+                        {acc.active ? (
+                          <UserX className="w-3.5 h-3.5" />
+                        ) : (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || isSelf}
+                        onClick={() => handleDeleteAccount(acc)}
+                        title="حذف الحساب"
+                        className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-30 text-rose-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {isResetting && (
+                  <div className="flex gap-2 pt-2 border-t border-zinc-800/80 max-w-md">
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={resetPasswordVal}
+                      onChange={(e) => setResetPasswordVal(e.target.value)}
+                      placeholder="كلمة المرور الجديدة (6+ أحرف)..."
+                      className="flex-1 min-h-[38px] rounded-lg bg-zinc-950 border border-zinc-800 px-3 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleResetPassword(acc.id)}
+                      className="px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                    >
+                      حفظ
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
