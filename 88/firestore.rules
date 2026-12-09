@@ -1,0 +1,425 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitives & Schema Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidExtrasList(extras) {
+      return extras is list && extras.size() <= 30 && (
+        extras.size() == 0 || (
+          extras[0] is map &&
+          extras[0].keys().hasAll(['id', 'name', 'quantity', 'unitPrice']) &&
+          extras[0].keys().hasOnly(['id', 'name', 'quantity', 'unitPrice']) &&
+          extras[0].id is string && extras[0].id.size() <= 64 &&
+          extras[0].name is string && extras[0].name.size() >= 1 && extras[0].name.size() <= 80 &&
+          extras[0].quantity is number && extras[0].quantity >= 1 && extras[0].quantity <= 100 &&
+          extras[0].unitPrice is number && extras[0].unitPrice >= 0 && extras[0].unitPrice <= 100000
+        )
+      );
+    }
+
+    function hasSettingsDoc() {
+      return exists(/databases/$(database)/documents/settings/general);
+    }
+
+    function settingsDoc() {
+      return get(/databases/$(database)/documents/settings/general).data;
+    }
+
+    function isWithinStaffDiscountLimit(dType, dVal) {
+      return dVal >= 0 && (
+        (dType == 'percentage' && (
+          (!hasSettingsDoc() && dVal <= 20) ||
+          (hasSettingsDoc() && !('staffMaxDiscountPercent' in settingsDoc()) && dVal <= 20) ||
+          (hasSettingsDoc() && 'staffMaxDiscountPercent' in settingsDoc() && dVal <= settingsDoc().staffMaxDiscountPercent)
+        )) ||
+        (dType == 'fixed' && (
+          (!hasSettingsDoc() && dVal <= 20) ||
+          (hasSettingsDoc() && !('staffMaxDiscountFixed' in settingsDoc()) && dVal <= 20) ||
+          (hasSettingsDoc() && 'staffMaxDiscountFixed' in settingsDoc() && dVal <= settingsDoc().staffMaxDiscountFixed)
+        ))
+      );
+    }
+
+    function isReasonSatisfied(dAmt, reason) {
+      return reason is string && (
+        reason.size() >= 1 ||
+        (!hasSettingsDoc() && dAmt <= 15) ||
+        (hasSettingsDoc() && !('discountReasonThreshold' in settingsDoc()) && dAmt <= 15) ||
+        (hasSettingsDoc() && 'discountReasonThreshold' in settingsDoc() && dAmt <= settingsDoc().discountReasonThreshold)
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidSettings(data) {
+      return data.keys().hasAll(['cafeName', 'singleRate', 'multiRate', 'currency', 'dayStartHour', 'dayEndHour', 'nextInvoiceSeq', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['cafeName', 'singleRate', 'multiRate', 'singleMatchRate', 'multiMatchRate', 'staffMaxDiscountPercent', 'staffMaxDiscountFixed', 'discountReasonThreshold', 'currency', 'dayStartHour', 'dayEndHour', 'nextInvoiceSeq', 'updatedBy', 'updatedAt']) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 100 &&
+        data.singleRate is number && data.singleRate >= 0 && data.singleRate <= 100000 &&
+        data.multiRate is number && data.multiRate >= 0 && data.multiRate <= 100000 &&
+        (!('singleMatchRate' in data) || (data.singleMatchRate is number && data.singleMatchRate >= 0 && data.singleMatchRate <= 100000)) &&
+        (!('multiMatchRate' in data) || (data.multiMatchRate is number && data.multiMatchRate >= 0 && data.multiMatchRate <= 100000)) &&
+        (!('staffMaxDiscountPercent' in data) || (data.staffMaxDiscountPercent is number && data.staffMaxDiscountPercent >= 0 && data.staffMaxDiscountPercent <= 100)) &&
+        (!('staffMaxDiscountFixed' in data) || (data.staffMaxDiscountFixed is number && data.staffMaxDiscountFixed >= 0 && data.staffMaxDiscountFixed <= 100000)) &&
+        (!('discountReasonThreshold' in data) || (data.discountReasonThreshold is number && data.discountReasonThreshold >= 0 && data.discountReasonThreshold <= 100000)) &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
+        data.dayStartHour is number && data.dayStartHour >= 0 && data.dayStartHour <= 23 &&
+        data.dayEndHour is number && data.dayEndHour >= 0 && data.dayEndHour <= 23 &&
+        data.nextInvoiceSeq is number && data.nextInvoiceSeq >= 1 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['id', 'name', 'roleLabel', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'roleLabel', 'active', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 40 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSessionDiscount(d) {
+      return d == null || (
+        d is map &&
+        d.keys().hasAll(['type', 'value', 'reason', 'appliedByName', 'appliedByUid', 'appliedAtMs']) &&
+        d.keys().hasOnly(['type', 'value', 'reason', 'appliedByName', 'appliedByUid', 'appliedAtMs']) &&
+        d.type in ['percentage', 'fixed'] &&
+        d.value is number && d.value >= 0 &&
+        ((d.type == 'percentage' && d.value <= 100) || (d.type == 'fixed' && d.value <= 100000)) &&
+        d.reason is string && d.reason.size() <= 200 &&
+        d.appliedByName is string && d.appliedByName.size() >= 1 && d.appliedByName.size() <= 80 &&
+        d.appliedByUid is string && d.appliedByUid.size() >= 1 && d.appliedByUid.size() <= 128 && d.appliedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.appliedAtMs is number && d.appliedAtMs > 0
+      );
+    }
+
+    function isValidActiveSession(session) {
+      return session is map &&
+        session.keys().hasAll(['sessionId', 'mode', 'customerName', 'startedAtMs', 'lastResumedAtMs', 'accumulatedMs', 'priorMs', 'accruedPlayCost', 'hourlyRate', 'extras', 'staffName', 'shiftId']) &&
+        session.keys().hasOnly(['sessionId', 'mode', 'billingType', 'matchCount', 'discount', 'customerName', 'startedAtMs', 'lastResumedAtMs', 'accumulatedMs', 'priorMs', 'accruedPlayCost', 'hourlyRate', 'extras', 'staffName', 'shiftId']) &&
+        session.sessionId is string && session.sessionId.size() >= 1 && session.sessionId.size() <= 128 &&
+        session.mode in ['single', 'multi'] &&
+        (!('billingType' in session) || session.billingType in ['hourly', 'match']) &&
+        (!('matchCount' in session) || (session.matchCount is number && session.matchCount >= 0 && session.matchCount <= 500)) &&
+        (!('discount' in session) || isValidSessionDiscount(session.discount)) &&
+        session.customerName is string && session.customerName.size() <= 80 &&
+        session.startedAtMs is number && session.startedAtMs > 0 &&
+        (session.lastResumedAtMs == null || (session.lastResumedAtMs is number && session.lastResumedAtMs > 0)) &&
+        session.accumulatedMs is number && session.accumulatedMs >= 0 &&
+        session.priorMs is number && session.priorMs >= 0 &&
+        session.accruedPlayCost is number && session.accruedPlayCost >= 0 &&
+        session.hourlyRate is number && session.hourlyRate >= 0 && session.hourlyRate <= 100000 &&
+        isValidExtrasList(session.extras) &&
+        session.staffName is string && session.staffName.size() <= 80 &&
+        session.shiftId is string && session.shiftId.size() <= 128;
+    }
+
+    function isValidStation(data) {
+      return data.keys().hasAll(['id', 'name', 'order', 'status', 'activeSession', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'order', 'status', 'activeSession', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.order is number && data.order >= 0 && data.order <= 1000 &&
+        data.status in ['available', 'running', 'paused'] &&
+        ((data.status == 'available' && data.activeSession == null) || (data.status != 'available' && isValidActiveSession(data.activeSession))) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['id', 'invoiceNumber', 'dateKey', 'stationId', 'stationName', 'mode', 'customerName', 'startedAtMs', 'endedAtMs', 'durationMinutes', 'hourlyRate', 'playCost', 'extras', 'extrasTotal', 'calculatedTotal', 'roundingDiff', 'finalTotal', 'shiftId', 'staffName', 'status', 'cancelReason', 'cancelledBy', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'invoiceNumber', 'dateKey', 'stationId', 'stationName', 'mode', 'billingType', 'matchCount', 'originalTotal', 'discountType', 'discountValue', 'discountAmount', 'discountReason', 'discountAppliedBy', 'discountAppliedByUid', 'customerName', 'startedAtMs', 'endedAtMs', 'durationMinutes', 'hourlyRate', 'playCost', 'extras', 'extrasTotal', 'calculatedTotal', 'roundingDiff', 'finalTotal', 'shiftId', 'staffName', 'status', 'cancelReason', 'cancelledBy', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40 &&
+        data.dateKey is string && data.dateKey.size() >= 10 && data.dateKey.size() <= 20 &&
+        data.stationId is string && data.stationId.size() >= 1 && data.stationId.size() <= 64 && data.stationId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.stationName is string && data.stationName.size() >= 1 && data.stationName.size() <= 60 &&
+        data.mode in ['single', 'multi'] &&
+        (!('billingType' in data) || data.billingType in ['hourly', 'match']) &&
+        (!('matchCount' in data) || (data.matchCount is number && data.matchCount >= 0 && data.matchCount <= 500)) &&
+        (!('originalTotal' in data) || (data.originalTotal is number && data.originalTotal >= 0)) &&
+        (!('discountType' in data) || data.discountType in ['none', 'percentage', 'fixed']) &&
+        (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000)) &&
+        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && (!('originalTotal' in data) || data.discountAmount <= data.originalTotal))) &&
+        (!('discountReason' in data) || (data.discountReason is string && data.discountReason.size() <= 200)) &&
+        (!('discountAppliedBy' in data) || (data.discountAppliedBy is string && data.discountAppliedBy.size() <= 80)) &&
+        (!('discountAppliedByUid' in data) || (data.discountAppliedByUid is string && data.discountAppliedByUid.size() <= 128)) &&
+        data.customerName is string && data.customerName.size() <= 80 &&
+        data.startedAtMs is number && data.startedAtMs > 0 &&
+        data.endedAtMs is number && data.endedAtMs >= data.startedAtMs &&
+        data.durationMinutes is number && data.durationMinutes >= 0 &&
+        data.hourlyRate is number && data.hourlyRate >= 0 &&
+        data.playCost is number && data.playCost >= 0 &&
+        isValidExtrasList(data.extras) &&
+        data.extrasTotal is number && data.extrasTotal >= 0 &&
+        data.calculatedTotal is number && data.calculatedTotal >= 0 &&
+        data.roundingDiff is number &&
+        data.finalTotal is number && data.finalTotal >= 0 &&
+        data.shiftId is string && data.shiftId.size() <= 128 &&
+        data.staffName is string && data.staffName.size() <= 80 &&
+        data.status in ['paid', 'cancelled'] &&
+        data.cancelReason is string && data.cancelReason.size() <= 200 &&
+        data.cancelledBy is string && data.cancelledBy.size() <= 100 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll(['id', 'staffName', 'openedByUid', 'status', 'startedAtMs', 'endedAtMs', 'dateKey', 'totalRevenue', 'totalExpenses', 'netRevenue', 'invoiceCount', 'notes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'staffName', 'openedByUid', 'status', 'startedAtMs', 'endedAtMs', 'dateKey', 'totalRevenue', 'totalExpenses', 'netRevenue', 'invoiceCount', 'notes', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+        data.openedByUid is string && data.openedByUid.size() >= 1 && data.openedByUid.size() <= 128 && data.openedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.status in ['open', 'closed'] &&
+        data.startedAtMs is number && data.startedAtMs > 0 &&
+        (data.endedAtMs == null || (data.endedAtMs is number && data.endedAtMs >= data.startedAtMs)) &&
+        data.dateKey is string && data.dateKey.size() >= 10 && data.dateKey.size() <= 20 &&
+        data.totalRevenue is number && data.totalRevenue >= 0 &&
+        data.totalExpenses is number && data.totalExpenses >= 0 &&
+        data.netRevenue is number &&
+        data.invoiceCount is number && data.invoiceCount >= 0 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'shiftId', 'dateKey', 'title', 'category', 'amount', 'staffName', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'shiftId', 'dateKey', 'title', 'category', 'amount', 'staffName', 'createdByUid', 'createdAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.shiftId is string && data.shiftId.size() >= 1 && data.shiftId.size() <= 128 && data.shiftId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.dateKey is string && data.dateKey.size() >= 10 && data.dateKey.size() <= 20 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCatalogItem(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'category', 'price', 'active', 'createdAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.price is number && data.price >= 0 && data.price <= 100000 &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'action', 'details', 'actorName', 'actorUid', 'dateKey', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'action', 'details', 'actorName', 'actorUid', 'dateKey', 'createdAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 300 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 && data.actorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.dateKey is string && data.dateKey.size() >= 10 && data.dateKey.size() <= 20 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDiscountRecord(data) {
+      return data.keys().hasAll(['id', 'invoiceId', 'invoiceNumber', 'sessionId', 'stationId', 'stationName', 'mode', 'dateKey', 'shiftId', 'staffName', 'originalTotal', 'discountType', 'discountValue', 'discountAmount', 'finalAmount', 'reason', 'appliedByName', 'appliedByUid', 'appliedByRole', 'appliedAtMs', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'invoiceId', 'invoiceNumber', 'sessionId', 'stationId', 'stationName', 'mode', 'dateKey', 'shiftId', 'staffName', 'originalTotal', 'discountType', 'discountValue', 'discountAmount', 'finalAmount', 'reason', 'appliedByName', 'appliedByUid', 'appliedByRole', 'appliedAtMs', 'status', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.invoiceId is string && data.invoiceId.size() >= 1 && data.invoiceId.size() <= 128 && data.invoiceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40 &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        data.stationId is string && data.stationId.size() >= 1 && data.stationId.size() <= 64 && data.stationId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.stationName is string && data.stationName.size() >= 1 && data.stationName.size() <= 60 &&
+        data.mode in ['single', 'multi'] &&
+        data.dateKey is string && data.dateKey.size() >= 10 && data.dateKey.size() <= 20 &&
+        data.shiftId is string && data.shiftId.size() <= 128 &&
+        data.staffName is string && data.staffName.size() <= 80 &&
+        data.originalTotal is number && data.originalTotal >= 0 &&
+        data.discountType in ['percentage', 'fixed'] &&
+        data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000 &&
+        data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= data.originalTotal &&
+        data.finalAmount is number && data.finalAmount >= 0 &&
+        data.reason is string && data.reason.size() <= 200 &&
+        data.appliedByName is string && data.appliedByName.size() >= 1 && data.appliedByName.size() <= 80 &&
+        data.appliedByUid is string && data.appliedByUid.size() >= 1 && data.appliedByUid.size() <= 128 && data.appliedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.appliedByRole in ['manager', 'staff'] &&
+        data.appliedAtMs is number && data.appliedAtMs > 0 &&
+        data.status in ['active', 'corrected', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules (Direct Cafe Terminal Access without Google Sign-In) ---
+
+    match /test/connection {
+      allow get: if resource == null || resource.id == 'connection';
+    }
+
+    // Lock unused account/invite collections (no PII stored or exposed)
+    match /users/{userId} {
+      allow read, write: if false;
+    }
+
+    match /staff_invites/{emailKey} {
+      allow read, write: if false;
+    }
+
+    // Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(settingId) && isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Shift employees list
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(employeeId) && isValidEmployee(incoming()) &&
+        incoming().id == employeeId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(employeeId) && isValidEmployee(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(employeeId);
+    }
+
+    // PlayStation stations
+    match /stations/{stationId} {
+      allow get: if isValidId(stationId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(stationId) && isValidStation(incoming()) &&
+        incoming().id == stationId && incoming().updatedAt == request.time;
+      allow update: if isValidId(stationId) && isValidStation(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(stationId) && existing().status == 'available';
+    }
+
+    // Invoices
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) &&
+        incoming().id == invoiceId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          !('discountAmount' in incoming()) ||
+          incoming().discountAmount == 0 ||
+          isReasonSatisfied(incoming().discountAmount, incoming().discountReason)
+        );
+      allow update: if isValidId(invoiceId) && isValidInvoice(incoming()) &&
+        existing().status != 'cancelled' &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'cancelledBy', 'updatedAt']) ||
+          (existing().status == 'paid' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'discountType', 'discountValue', 'discountAmount', 'discountReason',
+              'discountAppliedBy', 'discountAppliedByUid', 'calculatedTotal',
+              'roundingDiff', 'finalTotal', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(invoiceId);
+    }
+
+    // Shifts
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(shiftId) && isValidShift(incoming()) &&
+        incoming().id == shiftId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(shiftId) && isValidShift(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().openedByUid == existing().openedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAtMs', 'totalRevenue', 'totalExpenses', 'netRevenue', 'invoiceCount', 'notes', 'updatedAt']);
+      allow delete: if isValidId(shiftId);
+    }
+
+    // Expenses
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(expenseId) && isValidExpense(incoming()) &&
+        incoming().id == expenseId &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/shifts/$(incoming().shiftId));
+      allow update: if false;
+      allow delete: if isValidId(expenseId);
+    }
+
+    // Catalog Items
+    match /catalog_items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow create: if isValidId(itemId) && isValidCatalogItem(incoming()) &&
+        incoming().id == itemId && incoming().createdAt == request.time;
+      allow update: if isValidId(itemId) && isValidCatalogItem(incoming()) &&
+        incoming().id == existing().id && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(itemId);
+    }
+
+    // Activity Logs (append-only)
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(logId) && isValidActivityLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId);
+    }
+
+    // Discount Records
+    match /discounts/{discountId} {
+      allow get: if isValidId(discountId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(discountId) && isValidDiscountRecord(incoming()) &&
+        incoming().id == discountId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          incoming().appliedByRole == 'manager' ||
+          (incoming().appliedByRole == 'staff' &&
+            incoming().status == 'active' &&
+            isWithinStaffDiscountLimit(incoming().discountType, incoming().discountValue) &&
+            isReasonSatisfied(incoming().discountAmount, incoming().reason))
+        );
+      allow update: if isValidId(discountId) && isValidDiscountRecord(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(discountId);
+    }
+  }
+}
