@@ -1,0 +1,6 @@
+{
+  "name": "بلايستيشن كافيه الياسمين – PlayStation Cafe El Yasmeen",
+  "description": "نظام متكامل لإدارة محل بلايستيشن كافيه الياسمين: متابعة الأجهزة المباشرة، الحساب بالدقيقة، الفواتير، الشيفتات، والتقارير.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

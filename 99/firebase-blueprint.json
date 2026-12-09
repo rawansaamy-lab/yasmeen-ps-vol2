@@ -1,0 +1,292 @@
+{
+  "entities": {
+    "CafeSettings": {
+      "title": "CafeSettings",
+      "description": "Global configuration for PlayStation Cafe El Yasmeen",
+      "type": "object",
+      "properties": {
+        "cafeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "singleRate": { "type": "number" },
+        "multiRate": { "type": "number" },
+        "singleMatchRate": { "type": "number" },
+        "multiMatchRate": { "type": "number" },
+        "staffMaxDiscountPercent": { "type": "number" },
+        "staffMaxDiscountFixed": { "type": "number" },
+        "discountReasonThreshold": { "type": "number" },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "dayStartHour": { "type": "number" },
+        "dayEndHour": { "type": "number" },
+        "nextInvoiceSeq": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeName", "singleRate", "multiRate", "currency", "dayStartHour", "dayEndHour", "nextInvoiceSeq", "updatedBy", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated cafe operator profile and role",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["manager", "staff"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Authorized email invite for staff or manager access",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["manager", "staff"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Shift employee record for cafe counter operation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roleLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "roleLabel", "active", "createdAt", "updatedAt"]
+    },
+    "Station": {
+      "title": "Station",
+      "description": "PlayStation console unit and its active session state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "order": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "running", "paused"] },
+        "activeSession": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "order", "status", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Finalized session invoice record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "stationId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stationName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mode": { "type": "string", "enum": ["single", "multi"] },
+        "billingType": { "type": "string", "enum": ["hourly", "match"] },
+        "matchCount": { "type": "number" },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "startedAtMs": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "hourlyRate": { "type": "number" },
+        "playCost": { "type": "number" },
+        "originalTotal": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["none", "percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "discountReason": { "type": "string", "maxLength": 200 },
+        "discountAppliedBy": { "type": "string", "maxLength": 80 },
+        "discountAppliedByUid": { "type": "string", "maxLength": 128 },
+        "extras": { "type": "array" },
+        "extrasTotal": { "type": "number" },
+        "calculatedTotal": { "type": "number" },
+        "roundingDiff": { "type": "number" },
+        "finalTotal": { "type": "number" },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["paid", "cancelled"] },
+        "cancelReason": { "type": "string", "maxLength": 200 },
+        "cancelledBy": { "type": "string", "maxLength": 100 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceNumber", "dateKey", "stationId", "stationName", "mode", "customerName", "startedAtMs", "endedAtMs", "durationMinutes", "hourlyRate", "playCost", "extras", "extrasTotal", "calculatedTotal", "roundingDiff", "finalTotal", "shiftId", "staffName", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Staff work shift tracking revenue, expenses, and net totals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "openedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "startedAtMs": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "totalRevenue": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "netRevenue": { "type": "number" },
+        "invoiceCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "staffName", "openedByUid", "status", "startedAtMs", "dateKey", "totalRevenue", "totalExpenses", "netRevenue", "invoiceCount", "notes", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational expense recorded during a shift",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "amount": { "type": "number" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "shiftId", "dateKey", "title", "category", "amount", "staffName", "createdByUid", "createdAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Quick cafe drinks, snacks, and service items for invoice extras",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "price": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "active", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log of all cafe operations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "details", "actorName", "actorUid", "dateKey", "createdAt"]
+    },
+    "DiscountRecord": {
+      "title": "DiscountRecord",
+      "description": "Permanent record of customer discounts applied or corrected",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stationId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stationName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mode": { "type": "string", "enum": ["single", "multi"] },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "originalTotal": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "finalAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "appliedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "appliedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appliedByRole": { "type": "string", "enum": ["manager", "staff"] },
+        "appliedAtMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "corrected", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceId", "invoiceNumber", "sessionId", "stationId", "stationName", "mode", "dateKey", "shiftId", "staffName", "originalTotal", "discountType", "discountValue", "discountAmount", "finalAmount", "reason", "appliedByName", "appliedByUid", "appliedByRole", "appliedAtMs", "status", "createdAt", "updatedAt"]
+    },
+    "CafeAccount": {
+      "title": "CafeAccount",
+      "description": "Username and PBKDF2-hashed password account for cafe staff and managers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_.\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_.\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["manager", "staff"] },
+        "active": { "type": "boolean" },
+        "passwordSalt": { "type": "string", "minLength": 32, "maxLength": 64 },
+        "passwordHash": { "type": "string", "minLength": 64, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "username", "displayName", "role", "active", "passwordSalt", "passwordHash", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CafeSettings" },
+      "description": "Cafe pricing, currency, and business-day settings"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated cafe user profiles and roles"
+    },
+    "/staff_invites/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Manager-authorized staff Google email invites"
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Counter staff names for shifts"
+    },
+    "/stations/{stationId}": {
+      "schema": { "$ref": "#/entities/Station" },
+      "description": "PlayStation consoles and live session states"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Session billing invoices"
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Employee work shifts"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Shift operational expenses"
+    },
+    "/catalog_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Cafe drinks/snacks catalog items for invoice extras"
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Full operational audit trail"
+    },
+    "/discounts/{discountId}": {
+      "schema": { "$ref": "#/entities/DiscountRecord" },
+      "description": "Permanent customer discount records and audit trail"
+    },
+    "/cafe_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/CafeAccount" },
+      "description": "Username and salted PBKDF2 password accounts for cafe login"
+    }
+  }
+}
